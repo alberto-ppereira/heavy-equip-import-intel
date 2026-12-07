@@ -1,0 +1,20 @@
+# Segredos
+.env
+*.json.key
+*-key.json
+service-account*.json
+.secrets/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Dados locais (gerados pela extração)
+data/
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+.vscode/
