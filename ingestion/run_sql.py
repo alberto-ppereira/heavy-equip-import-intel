@@ -12,7 +12,7 @@ from pathlib import Path
 from bq import PROJECT, client
 
 SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
-DEFAULT = ["10_staging.sql", "20_marts.sql", "90_quality.sql"]
+DEFAULT = ["10_staging.sql", "20_marts.sql", "25_marketing.sql", "90_quality.sql"]
 
 
 def run_file(bq, name: str) -> None:

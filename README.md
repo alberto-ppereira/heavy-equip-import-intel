@@ -16,6 +16,18 @@ Para uma importadora de máquinas e equipamentos: como evoluem o volume, o preç
 
 **Câmbio:** a correlação entre câmbio médio mensal e FOB mensal é 0,69, mas não deve ser lida como causal. As duas séries têm tendência de alta no período; uma análise correta usaria variações (por exemplo, ano contra ano), o que fica para a próxima versão.
 
+## Frente de Marketing: quando e onde investir em mídia
+Pergunta: para um importador que compra máquinas da China, em quais meses e em quais estados vale concentrar a verba de mídia? A análise cruza a demanda (interesse de busca no Google) com a oferta do mercado (importações vindas da China).
+
+| Achado | Números |
+|---|---|
+| A busca fica acima da média de julho a outubro | Índice sazonal de busca (empilhadeira + paleteira) de 1,05 a 1,09 de julho a outubro; mínimo em dezembro (0,85) |
+| O estoque chinês do mercado chega depois do pico de busca | Importações da China (SH 8427): setembro 1,19 e dezembro 1,28; terraplenagem (SH 8429): novembro 1,47, dezembro 1,36 e janeiro 1,15 |
+| Há estados com muita busca e pouca importação direta | Empilhadeira: PR (interesse 84; 1,9% das importações da China em 2023-2025), GO, MT e MG; pá carregadeira: MT, RO, TO e MS, todos abaixo de 2% |
+| A audiência cresce | Busca por "empilhadeira" +67% entre 2016 e 2025; "paleteira" 2,3 vezes; "pá carregadeira" 2,6 vezes |
+
+Índice sazonal = valor do mês ÷ média mensal do mesmo ano, médio entre 2016 e 2025 (1,00 = mês típico). Dividir pelo próprio ano tira o efeito do crescimento do mercado. O Google Trends é um índice relativo (0 a 100), não volume de buscas: serve para comparar meses e estados.
+
 ## Fontes
 | Fonte | Uso | Acesso |
 |---|---|---|
@@ -24,6 +36,7 @@ Para uma importadora de máquinas e equipamentos: como evoluem o volume, o preç
 | MDIC, `IMP_TOTAIS_CONFERENCIA.csv` | Totais oficiais por ano, usados na conciliação | CSV oficial |
 | MDIC, tabelas auxiliares (NCM, país, via, URF, UF) | Nomes e descrições | CSV oficial |
 | BCB SGS, série 1 | Dólar comercial (venda), diário | API pública (GET), sem chave |
+| Google Trends | Interesse de busca por mês (2016 a 2026) e por estado (2021 a 2026): "empilhadeira", "paleteira", "retroescavadeira", "pá carregadeira" | Biblioteca pytrends-modern (não oficial); exportação manual como contingência |
 
 Duas rotas independentes trazem os mesmos dados: a API do Comex Stat (n8n) alimenta o painel; os arquivos oficiais (Python) servem de contingência e de conciliação. Durante a construção, a API ficou em manutenção e o pipeline seguiu pela rota CSV.
 
@@ -37,6 +50,7 @@ BCB SGS API ─────── n8n (seg 07h) ──────────�
                                     └─> ops.quality_checks (conciliação API x CSV x totais oficiais)
 n8n também: CALL ops.sp_refresh(), monitor de publicação do MDIC (HEAD, seg 06h),
             registro de execuções e erros em ops.pipeline_log
+Google Trends ── Python (pytrends-modern ou CSV manual, mensal) ──> raw.trends_time, raw.trends_uf ─> views de Marketing
 ```
 
 **Decisões de arquitetura**
@@ -45,7 +59,8 @@ n8n também: CALL ops.sp_refresh(), monitor de publicação do MDIC (HEAD, seg 0
 - **Python para os arquivos grandes, n8n para orquestração.** Os CSVs anuais do MDIC têm cerca de 2 milhões de linhas cada; o Python lê em streaming, mantém só as NCMs do projeto e soma os totais do arquivo para a conciliação. O n8n integra a API do BCB, dispara as transformações no BigQuery, monitora a publicação de novos dados e registra cada execução.
 - **BigQuery sandbox.** Sem DML e sem streaming, e com expiração de tabelas em 60 dias. Por isso: carga por *load jobs* que substituem a tabela (idempotente), camadas recriadas com `CREATE OR REPLACE`, log gravado por load job em modo append, e execução semanal, que mantém tudo dentro do prazo.
 - **Particionamento e clusterização.** Partição por faixa de inteiros (`ano`) e cluster por NCM e país. A partição por inteiro evita a expiração de partições por data do sandbox.
-- **Custo.** Uma atualização completa processa cerca de 10 MB (staging 3,2 MB, marts 5,1 MB, qualidade 2,1 MB).
+- **Custo.** Uma atualização completa processa cerca de 16 MB (staging 6,8 MB, marts 5,2 MB, qualidade 4,1 MB; as views de Marketing são lidas sob demanda).
+- **Google Trends sem API aberta.** A API oficial está em alpha com acesso restrito; a coleta usa o pytrends-modern em modo HTTP (sem login), grava CSVs no mesmo formato da exportação manual e um único script (`trends_csv.py`) faz a carga, venha o arquivo de onde vier.
 - **Certificado do MDIC.** O servidor `balanca.mdic.gov.br` não envia o certificado intermediário. Em vez de desligar a verificação TLS, `scripts/build_ca_bundle.sh` baixa o intermediário oficial (AC SERPRO, emitido pela GlobalSign) pelo endereço indicado no próprio certificado.
 
 ## Qualidade e conciliação
@@ -61,11 +76,13 @@ n8n também: CALL ops.sp_refresh(), monitor de publicação do MDIC (HEAD, seg 0
 - `marts.fct_import_monthly`: fato mensal por NCM, país, UF, via e URF, com câmbio e proxy de custo em R$.
 - Dimensões: `dim_ncm_group`, `dim_country`, `dim_via`, `dim_urf`, `dim_uf`.
 - Views para o painel: `vw_mercado_mensal` (YoY e média móvel de 12 meses), `vw_origem_anual` (participação e ranking), `vw_top5_origens` (QUALIFY), `vw_concentracao_anual` (HHI), `vw_uf_anual`, `vw_entrada_anual`.
+- Views de Marketing (`sql/25_marketing.sql`): `vw_sazonalidade_importacao` (importações da China por mês), `vw_sazonalidade_busca` (busca por termo e mês), `vw_calendario_marketing` (as duas lado a lado) e `vw_busca_uf` (interesse por estado × participação nas importações da China, 2023 a 2025).
 - `marts.dim_metric`: dicionário de métricas dentro do BigQuery. Detalhes em `docs/dicionario_dados.md`.
 
 ## Estrutura do repositório
 ```
-ingestion/   Python: câmbio (sgs.py), importações via CSV (comex_csv.py), teste da API (comex_probe.py), SQL (run_sql.py), resumo (summary.py)
+ingestion/   Python: câmbio (sgs.py), importações via CSV (comex_csv.py), teste da API (comex_probe.py), Google Trends (trends_pytrends.py, trends_csv.py), SQL (run_sql.py), resumos (summary.py, summary_mkt.py)
+data/trends/ CSVs do Google Trends (versionados)
 n8n/         workflows exportados (JSON, sem credenciais)
 sql/         DDL, staging, marts e qualidade
 scripts/     utilitários (cadeia de certificados do MDIC)
@@ -81,6 +98,7 @@ dashboard/   link e capturas do painel
 5. Rode `bash scripts/build_ca_bundle.sh`.
 6. Rode `bash run_pipeline.sh`, que executa o câmbio, as importações e o SQL, e cria a procedure `ops.sp_refresh`.
 7. n8n: importe os JSON de `n8n/` (`wf_erros`, `wf_comex_api`, `wf_cambio_refresh`, `wf_monitor_mdic`), associe a credencial "Google Service Account API" (escopo `https://www.googleapis.com/auth/bigquery`) e defina "HEI - Registro de erros" como Error Workflow.
+8. Google Trends: `python ingestion/trends_pytrends.py` (requer `pip install pytrends-modern`) e depois `python ingestion/trends_csv.py`; se a coleta for bloqueada, exporte os CSVs em trends.google.com.br para `data/trends/`.
 
 ## Limitações
 - Os dados do Comex Stat são agregados: não identificam empresas nem concorrentes.
@@ -88,12 +106,15 @@ dashboard/   link e capturas do painel
 - A UF pode representar o domicílio do importador, não necessariamente o destino físico da mercadoria.
 - A proxy de custo de entrada em R$ (CIF × câmbio médio do mês) não inclui tributos de importação, taxas nem custos portuários.
 - 2026 cobre janeiro a outubro.
+- O Google Trends é um índice relativo; no mapa por estado ele mede a fatia das buscas do próprio estado, então estados pequenos podem ter índice alto com poucas buscas.
 - Não há dados de plataformas de anúncios nem de rastreio de contêineres. As APIs de cronograma e rastreio dos armadores pesquisadas exigem relacionamento comercial, e os agregadores AIS são pagos.
 
 ## Próximos passos
 - Previsão mensal de volume e preço com sazonalidade, validada por MAPE contra um baseline sazonal ingênuo.
 - Análise do câmbio com variações em vez de níveis.
 - Movimentação de contêineres nos portos de SC (ANTAQ).
+- Migrar a coleta do Google Trends para a API oficial quando o acesso for liberado, com carga incremental pelo n8n.
+- Cruzar com dados internos de leads, vendas e investimento em mídia para medir o retorno por mês e por estado.
 - Hospedar o n8n numa VM para que os agendamentos não dependam de um computador ligado.
 
 ## Fontes e atribuição

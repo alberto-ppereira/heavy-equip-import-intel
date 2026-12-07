@@ -21,6 +21,9 @@ Rascunho. Será sincronizado com a tabela `marts.dim_metric` e completado confor
 | YoY | Variação contra o mesmo mês do ano anterior | % | |
 | CAGR | (valor final ÷ valor inicial)^(1/anos) − 1 | % a.a. | |
 | câmbio médio mensal | Média simples das cotações diárias de venda no mês | R$/US$ | BCB SGS série 1 |
+| índice sazonal (importação ou busca) | Valor do mês ÷ média mensal do mesmo ano, médio entre 2016 e 2025 | razão (1,00 = mês típico) | Remove o efeito do crescimento do mercado |
+| interesse de busca | Índice relativo do Google Trends | 0 a 100 | Não é volume; por estado, mede a fatia das buscas do próprio estado |
+| share_importacao_china | FOB importado da China pelo estado ÷ FOB importado da China pelos estados, 2023 a 2025 | % | Por grupo de produto |
 | proxy de custo de entrada (R$) | CIF × câmbio médio do mês | R$ | Não inclui tributos, taxas nem custos portuários: não é o custo total de importação |
 
 ## Dimensões
@@ -35,8 +38,15 @@ Rascunho. Será sincronizado com a tabela `marts.dim_metric` e completado confor
 
 ## Tabelas
 
+A lista completa de tabelas, campos, métricas, checagens e linhagem está em `dicionario_dados.xlsx`. Resumo:
+
 | Tabela | Conteúdo | Carga |
 |---|---|---|
-| raw.fx_usd_sgs1 | Câmbio diário | Substituição total (load job) |
-| ops.pipeline_log | Log de execuções | Append (load job) |
-| raw.comex_import_raw | Importações mensais | A definir após confirmar a API |
+| raw.comex_import_api | Importações mensais SH 8427/8429 (rota principal) | n8n, load job com substituição |
+| raw.comex_import_raw | Importações mensais SH 8427/8429 (contingência) | Python, load job com substituição |
+| raw.fx_usd_sgs1 | Câmbio diário | n8n ou Python, substituição |
+| raw.trends_time, raw.trends_uf | Google Trends por mês e por estado | Python (`trends_csv.py`), substituição |
+| staging.comex_import | Importações tipadas, com a rota ativa | `CALL ops.sp_refresh()` |
+| marts.fct_import_monthly e vw_* | Fato mensal e views do painel | `CALL ops.sp_refresh()` |
+| marts.vw_calendario_marketing, vw_busca_uf | Calendário e mapa da frente de Marketing | Views (`25_marketing.sql`) |
+| ops.quality_checks, ops.pipeline_log | Qualidade e log de execuções | `sp_refresh()` e load jobs em append |

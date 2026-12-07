@@ -12,7 +12,8 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Dados locais (gerados pela extração)
-data/
+data/*
+!data/trends/
 
 # Bundle de certificados gerado localmente
 certs/
