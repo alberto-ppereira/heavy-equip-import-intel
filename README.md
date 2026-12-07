@@ -1,6 +1,8 @@
 # Heavy Equipment Import Intelligence
 
 > Projeto de portfólio com dados públicos. Não representa dados de nenhuma empresa.
+>
+> English version: [README.en.md](README.en.md)
 
 Pipeline automatizado que consolida as importações brasileiras de **empilhadeiras e paleteiras (SH 8427)** e **máquinas de terraplenagem (SH 8429)** no BigQuery, cruza com o câmbio do Banco Central e alimenta um painel no Looker Studio.
 
