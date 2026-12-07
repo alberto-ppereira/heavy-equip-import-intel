@@ -1,0 +1,364 @@
+{
+  "name": "HEI - Câmbio semanal e atualização do BigQuery",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "name": "Toda segunda 07h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "5e86c8dd-a656-434a-b7df-1e7327a49f43"
+    },
+    {
+      "parameters": {},
+      "name": "Executar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "6ebf0b86-e0f2-466b-8d3d-be59a962a530"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// SGS limita consultas diárias a 10 anos: uma consulta por ano, de 2015 até hoje.\nconst hoje = new Date();\nconst pad = n => String(n).padStart(2, '0');\nconst fim = `${pad(hoje.getDate())}/${pad(hoje.getMonth() + 1)}/${hoje.getFullYear()}`;\nconst runId = Math.random().toString(16).slice(2, 14);\nconst itens = [];\nfor (let ano = 2015; ano <= hoje.getFullYear(); ano++) {\n  itens.push({ json: { ano, ini: `01/01/${ano}`, fim: ano === hoje.getFullYear() ? fim : `31/12/${ano}`, runId } });\n}\nreturn itens;"
+      },
+      "name": "Anos a consultar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "id": "b10702e3-deab-4361-a408-7bceb8ad6bb7"
+    },
+    {
+      "parameters": {
+        "url": "https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "formato",
+              "value": "json"
+            },
+            {
+              "name": "dataInicial",
+              "value": "={{ $json.ini }}"
+            },
+            {
+              "name": "dataFinal",
+              "value": "={{ $json.fim }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "name": "BCB SGS - dólar (série 1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "id": "7f11484c-6f95-4bcb-b4be-4ba9b910e1e9",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\nconst agora = new Date().toISOString();\nconst rows = $input.all()\n  .filter(i => i.json.data && i.json.valor)\n  .map(i => {\n    const [d, m, a] = i.json.data.split('/');\n    return { data_cotacao: `${a}-${m}-${d}`, valor: String(i.json.valor), loaded_at: agora };\n  });\nif (rows.length === 0) throw new Error('SGS não retornou cotações');\nconst schema = [{name:'data_cotacao',type:'DATE',mode:'REQUIRED'},\n                {name:'valor',type:'NUMERIC',mode:'REQUIRED'},\n                {name:'loaded_at',type:'TIMESTAMP',mode:'REQUIRED'}];\nconst runId = $('Anos a consultar').first().json.runId;\nreturn [{ json: { body: multipart('raw.fx_usd_sgs1', rows, schema, 'WRITE_TRUNCATE'), rows: rows.length, runId } }];"
+      },
+      "name": "Monta carga do câmbio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "id": "c0af1289-a6d7-4800-8385-ec4306e93145"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - load job câmbio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "id": "6ce3c028-c897-43f9-8cd2-2fb4d5477ef7"
+    },
+    {
+      "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "name": "Aguarda 20s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        100
+      ],
+      "id": "e2b4ac67-77eb-4938-8162-b622800d6e94",
+      "webhookId": "a8313ab6-21f1-4c35-aac2-79d0f397b742"
+    },
+    {
+      "parameters": {
+        "url": "=https://bigquery.googleapis.com/bigquery/v2/projects/heavy-equip-import-intel/jobs/{{ $('BigQuery - load job câmbio').first().json.jobReference.jobId }}?location=US",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {}
+      },
+      "name": "BigQuery - status da carga",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "id": "7e51151d-83fa-437a-ab4d-2f98876368a0"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst job = $input.first().json;\nif (job.status?.errorResult) throw new Error('Load job falhou: ' + job.status.errorResult.message);\nif (job.status?.state !== 'DONE') throw new Error('Load job ainda não terminou: ' + job.status?.state);\nreturn [{ json: { linhas: Number(job.statistics?.load?.outputRows || 0) } }];"
+      },
+      "name": "Valida carga",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "id": "04598024-c770-497c-a5b2-a11f815250c4"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/heavy-equip-import-intel/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: 'CALL `heavy-equip-import-intel.ops.sp_refresh`()', useLegacySql: false, location: 'US', timeoutMs: 200000 }) }}",
+        "options": {
+          "timeout": 240000
+        }
+      },
+      "name": "BigQuery - CALL sp_refresh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        100
+      ],
+      "id": "f80732c5-debf-4059-8471-5da465202bb7"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\nconst c = $('Monta carga do câmbio').first().json;\nconst row = { run_id: c.runId, source: 'n8n_fx_refresh', period: String(new Date().getFullYear()),\n  rows_loaded: c.rows, status: 'success',\n  message: 'Câmbio carregado e camadas staging/marts/qualidade recriadas (CALL ops.sp_refresh)',\n  logged_at: new Date().toISOString() };\nreturn [{ json: { body: multipart('ops.pipeline_log', [row], LOG_SCHEMA, 'WRITE_APPEND') } }];"
+      },
+      "name": "Monta log de sucesso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        100
+      ],
+      "id": "abd2fc69-159a-42ef-9f1b-fa4ecef4e38e"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - grava log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        100
+      ],
+      "id": "828f5cd2-67ac-4ce3-92ca-253d4eb2817f"
+    }
+  ],
+  "connections": {
+    "Anos a consultar": {
+      "main": [
+        [
+          {
+            "node": "BCB SGS - dólar (série 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BCB SGS - dólar (série 1)": {
+      "main": [
+        [
+          {
+            "node": "Monta carga do câmbio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monta carga do câmbio": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - load job câmbio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - load job câmbio": {
+      "main": [
+        [
+          {
+            "node": "Aguarda 20s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aguarda 20s": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - status da carga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - status da carga": {
+      "main": [
+        [
+          {
+            "node": "Valida carga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valida carga": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - CALL sp_refresh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - CALL sp_refresh": {
+      "main": [
+        [
+          {
+            "node": "Monta log de sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monta log de sucesso": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - grava log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Toda segunda 07h": {
+      "main": [
+        [
+          {
+            "node": "Anos a consultar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Anos a consultar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "active": false
+}

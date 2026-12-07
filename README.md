@@ -2,53 +2,99 @@
 
 > Projeto de portfólio com dados públicos. Não representa dados de nenhuma empresa.
 
-**Status:** em construção (MVP). Esta versão é um rascunho; achados e números serão incluídos somente depois de calculados a partir dos dados.
+Pipeline automatizado que consolida as importações brasileiras de **empilhadeiras e paleteiras (SH 8427)** e **máquinas de terraplenagem (SH 8429)** no BigQuery, cruza com o câmbio do Banco Central e alimenta um painel no Looker Studio.
 
 ## Pergunta de negócio
-Para uma importadora de máquinas e equipamentos, como evoluem o volume, o preço médio e o custo de entrada das importações brasileiras de empilhadeiras, paleteiras (SH 8427) e máquinas de terraplenagem (SH 8429), por país de origem, estado e unidade de entrada?
+Para uma importadora de máquinas e equipamentos: como evoluem o volume, o preço médio e o custo de entrada dessas importações, por país de origem, estado e porta de entrada? Onde está o risco de concentração?
+
+## Principais achados (2015 a out/2026)
+1. **Mercado em forte expansão.** O FOB importado de empilhadeiras e paleteiras cresceu 4,6 vezes entre 2015 e 2025 (US$ 164 mi para US$ 759 mi, 16,5% ao ano); o de terraplenagem, 3,1 vezes (US$ 282 mi para US$ 886 mi, 12,1% ao ano). De janeiro a outubro de 2026, os grupos cresceram 3,9% e 19,8% sobre o mesmo período de 2025.
+2. **A China domina e puxou o preço médio para baixo.** Em empilhadeiras, a participação chinesa no FOB passou de 26% (2015) para 73% (2025) e 82% (jan-out/2026); o preço médio por kg caiu 30% (US$ 5,47 para 3,82). É efeito de mix: em 2025, o produto chinês custou US$ 3,21/kg, contra US$ 11,37/kg do alemão. Em terraplenagem, a liderança passou dos Estados Unidos (47% em 2015) para a China (62% em 2025), com queda de 36% no preço médio por kg.
+3. **Concentração crescente de fornecedores.** O índice HHI por origem de empilhadeiras subiu de 1.719 (2015) para 5.490 (2025) e 6.815 (jan-out/2026): dependência cada vez maior de um único país de origem.
+4. **Choque logístico de 2021-2022.** O frete por kg de empilhadeiras saiu de US$ 0,12 (2019) para US$ 0,49 (2022), cerca de 4 vezes, e a razão CIF/FOB chegou a 1,11; em 2023 voltou a US$ 0,20/kg e 1,05.
+5. **Santa Catarina no centro.** SC foi a principal UF das importações de empilhadeiras em 2025 (44% do FOB). Itajaí foi a terceira maior porta de entrada dos dois grupos (US$ 301 mi), e Itajaí e São Francisco do Sul somaram US$ 413 mi.
+
+**Câmbio:** a correlação entre câmbio médio mensal e FOB mensal é 0,69, mas não deve ser lida como causal. As duas séries têm tendência de alta no período; uma análise correta usaria variações (por exemplo, ano contra ano), o que fica para a próxima versão.
 
 ## Fontes
 | Fonte | Uso | Acesso |
 |---|---|---|
-| Comex Stat (MDIC) | Importações mensais por NCM, país, UF, via e URF; FOB, frete, seguro, CIF, kg e quantidade | API pública (POST), sem chave |
-| BCB SGS, série 1 | Dólar comercial (venda), diário, agregado por mês | API pública (GET), sem chave |
+| Comex Stat (MDIC), API `POST /general` | Rota principal: importações mensais por NCM, país, UF, via e URF; FOB, frete, seguro, CIF, kg e quantidade | API pública, sem chave, via n8n |
+| MDIC, base de dados bruta do Comex Stat (`IMP_YYYY.csv`) | Rota de contingência e conciliação, com as mesmas variáveis | CSV oficial, um arquivo por ano, via Python |
+| MDIC, `IMP_TOTAIS_CONFERENCIA.csv` | Totais oficiais por ano, usados na conciliação | CSV oficial |
+| MDIC, tabelas auxiliares (NCM, país, via, URF, UF) | Nomes e descrições | CSV oficial |
+| BCB SGS, série 1 | Dólar comercial (venda), diário | API pública (GET), sem chave |
+
+Duas rotas independentes trazem os mesmos dados: a API do Comex Stat (n8n) alimenta o painel; os arquivos oficiais (Python) servem de contingência e de conciliação. Durante a construção, a API ficou em manutenção e o pipeline seguiu pela rota CSV.
 
 ## Arquitetura
 ```
-Comex Stat API ─┐
-                ├─> n8n ─> BigQuery raw ─> staging ─> marts ─> Looker Studio
-BCB SGS API ────┘              └─> ops.pipeline_log
+Comex Stat API ──── n8n (seg 06h30, proteção contra carga parcial) ──> raw.comex_import_api ─┐ principal
+MDIC CSV (~2 mi linhas/ano) ── Python (streaming + filtro) ──────────> raw.comex_import_raw ─┤ contingência
+BCB SGS API ─────── n8n (seg 07h) ───────────────────────────────────> raw.fx_usd_sgs1 ──────┤
+                                                                                            v
+                         staging (escolhe a rota) ─> marts ─> Looker Studio
+                                    └─> ops.quality_checks (conciliação API x CSV x totais oficiais)
+n8n também: CALL ops.sp_refresh(), monitor de publicação do MDIC (HEAD, seg 06h),
+            registro de execuções e erros em ops.pipeline_log
 ```
-- Datasets: `raw`, `staging`, `marts`, `ops`.
-- Ambiente: BigQuery sandbox (sem DML e sem streaming; tabelas expiram em 60 dias).
-  - Carga por *load jobs* com substituição do ano inteiro (idempotente).
-  - Staging e marts recriados com `CREATE OR REPLACE`.
-  - Pipeline semanal, o que mantém as tabelas sempre dentro do prazo de 60 dias.
-  - Particionamento por faixa de inteiros (`ano`) e clusterização por NCM e país.
+
+**Decisões de arquitetura**
+- **Duas rotas para a mesma fonte, com escolha automática.** O staging usa a API quando ela tem dados e cobre pelo menos o mesmo último mês que o CSV; caso contrário, usa o CSV. A coluna `fonte` registra a rota ativa. Nomes de país, UF e via vindos da API são convertidos para os códigos do MDIC pelas tabelas auxiliares, e uma checagem garante que nenhum fique sem código.
+- **Proteção contra carga parcial (n8n).** Antes do load job, o fluxo confere se todos os anos responderam com dados e se o total não caiu mais de 10% em relação à tabela atual. Se algo falhar, a carga é cancelada, os dados anteriores ficam intactos e o erro vai para `ops.pipeline_log`. O load job com substituição da tabela é atômico.
+- **Python para os arquivos grandes, n8n para orquestração.** Os CSVs anuais do MDIC têm cerca de 2 milhões de linhas cada; o Python lê em streaming, mantém só as NCMs do projeto e soma os totais do arquivo para a conciliação. O n8n integra a API do BCB, dispara as transformações no BigQuery, monitora a publicação de novos dados e registra cada execução.
+- **BigQuery sandbox.** Sem DML e sem streaming, e com expiração de tabelas em 60 dias. Por isso: carga por *load jobs* que substituem a tabela (idempotente), camadas recriadas com `CREATE OR REPLACE`, log gravado por load job em modo append, e execução semanal, que mantém tudo dentro do prazo.
+- **Particionamento e clusterização.** Partição por faixa de inteiros (`ano`) e cluster por NCM e país. A partição por inteiro evita a expiração de partições por data do sandbox.
+- **Custo.** Uma atualização completa processa cerca de 10 MB (staging 3,2 MB, marts 5,1 MB, qualidade 2,1 MB).
+- **Certificado do MDIC.** O servidor `balanca.mdic.gov.br` não envia o certificado intermediário. Em vez de desligar a verificação TLS, `scripts/build_ca_bundle.sh` baixa o intermediário oficial (AC SERPRO, emitido pela GlobalSign) pelo endereço indicado no próprio certificado.
+
+## Qualidade e conciliação
+`sql/90_quality.sql` grava `ops.quality_checks` a cada execução:
+- número de linhas e FOB total de cada arquivo anual contra os totais oficiais do MDIC (`IMP_TOTAIS_CONFERENCIA.csv`): diferença zero em todos os anos de 2015 a 2026;
+- rota API contra rota CSV, por ano: linhas, FOB e CIF (o CIF informado pela API contra FOB + frete + seguro do CSV): diferença zero em todos os anos;
+- rota ativa no staging e registros sem código de país, UF ou via;
+- linhas carregadas contra linhas filtradas, chaves duplicadas, nulos em campos-chave, meses sem câmbio, países sem nome e defasagem do último mês disponível.
+
+## Modelo de dados
+- `staging.comex_import`: importações tipadas, com CIF calculado (FOB + frete + seguro).
+- `staging.fx_monthly`: câmbio médio mensal.
+- `marts.fct_import_monthly`: fato mensal por NCM, país, UF, via e URF, com câmbio e proxy de custo em R$.
+- Dimensões: `dim_ncm_group`, `dim_country`, `dim_via`, `dim_urf`, `dim_uf`.
+- Views para o painel: `vw_mercado_mensal` (YoY e média móvel de 12 meses), `vw_origem_anual` (participação e ranking), `vw_top5_origens` (QUALIFY), `vw_concentracao_anual` (HHI), `vw_uf_anual`, `vw_entrada_anual`.
+- `marts.dim_metric`: dicionário de métricas dentro do BigQuery. Detalhes em `docs/dicionario_dados.md`.
 
 ## Estrutura do repositório
 ```
-ingestion/   extração em Python (validação das APIs e reuso futuro)
+ingestion/   Python: câmbio (sgs.py), importações via CSV (comex_csv.py), teste da API (comex_probe.py), SQL (run_sql.py), resumo (summary.py)
 n8n/         workflows exportados (JSON, sem credenciais)
-sql/         DDL, staging, marts e checagens de qualidade
-docs/        dicionário de dados e diagrama
+sql/         DDL, staging, marts e qualidade
+scripts/     utilitários (cadeia de certificados do MDIC)
+docs/        dicionário de dados
 dashboard/   link e capturas do painel
 ```
 
 ## Como reproduzir
 1. Crie um projeto no GCP e rode `sql/00_ddl.sql` no BigQuery.
-2. Crie uma conta de serviço com os papéis *BigQuery Data Editor* e *BigQuery Job User* e gere uma chave JSON (fora do repositório).
+2. Crie uma conta de serviço com os papéis *BigQuery Data Editor* e *BigQuery Job User* e gere uma chave JSON, guardada fora do repositório.
 3. Copie `.env.example` para `.env` e preencha.
 4. Python: `python -m venv .venv`, ative o ambiente e rode `pip install -r requirements.txt`.
-5. Carga do câmbio: `python ingestion/sgs.py --start 2015 --end 2025`.
-6. n8n: importe os JSON de `n8n/` e associe a credencial "Google Service Account API" (escopo `https://www.googleapis.com/auth/bigquery`).
+5. Rode `bash scripts/build_ca_bundle.sh`.
+6. Rode `bash run_pipeline.sh`, que executa o câmbio, as importações e o SQL, e cria a procedure `ops.sp_refresh`.
+7. n8n: importe os JSON de `n8n/` (`wf_erros`, `wf_comex_api`, `wf_cambio_refresh`, `wf_monitor_mdic`), associe a credencial "Google Service Account API" (escopo `https://www.googleapis.com/auth/bigquery`) e defina "HEI - Registro de erros" como Error Workflow.
 
 ## Limitações
 - Os dados do Comex Stat são agregados: não identificam empresas nem concorrentes.
 - O projeto descreve importações do mercado nacional, não vendas de uma empresa.
-- A proxy de custo de entrada (CIF × câmbio) não inclui tributos de importação nem custos portuários.
-- Sem dados de plataformas de anúncios e sem rastreio de contêiner: não reproduzíveis com dados públicos.
-- O significado do campo UF nas importações (destino ou domicílio do importador) ainda será confirmado na documentação do MDIC.
+- A UF pode representar o domicílio do importador, não necessariamente o destino físico da mercadoria.
+- A proxy de custo de entrada em R$ (CIF × câmbio médio do mês) não inclui tributos de importação, taxas nem custos portuários.
+- 2026 cobre janeiro a outubro.
+- Não há dados de plataformas de anúncios nem de rastreio de contêineres. As APIs de cronograma e rastreio dos armadores pesquisadas exigem relacionamento comercial, e os agregadores AIS são pagos.
 
-## Licença e atribuição
-Dados: Comex Stat/MDIC e Banco Central do Brasil (SGS).
+## Próximos passos
+- Previsão mensal de volume e preço com sazonalidade, validada por MAPE contra um baseline sazonal ingênuo.
+- Análise do câmbio com variações em vez de níveis.
+- Movimentação de contêineres nos portos de SC (ANTAQ).
+- Hospedar o n8n numa VM para que os agendamentos não dependam de um computador ligado.
+
+## Fontes e atribuição
+Dados: Ministério do Desenvolvimento, Indústria, Comércio e Serviços (MDIC), base de dados bruta do Comex Stat; Banco Central do Brasil (SGS).

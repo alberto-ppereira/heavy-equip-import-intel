@@ -1,0 +1,78 @@
+{
+  "name": "HEI - Registro de erros",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "37bb6928-1972-4f55-b079-b75a6c453b3d"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\nconst d = $input.first().json;\nconst row = { run_id: String(d.execution?.id ?? 'n/a'), source: 'n8n_error',\n  period: d.workflow?.name ?? '', rows_loaded: 0, status: 'error',\n  message: `${d.execution?.lastNodeExecuted ?? ''}: ${d.execution?.error?.message ?? 'erro'}`.slice(0, 1000),\n  logged_at: new Date().toISOString() };\nreturn [{ json: { body: multipart('ops.pipeline_log', [row], LOG_SCHEMA, 'WRITE_APPEND') } }];"
+      },
+      "name": "Monta log de erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "256c1295-67bf-4abd-ae6d-e922f40c79a5"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - grava log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "id": "2a2a02f2-153d-4f6d-9496-021c0fc8e491"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Monta log de erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monta log de erro": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - grava log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

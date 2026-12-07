@@ -14,6 +14,9 @@ __pycache__/
 # Dados locais (gerados pela extração)
 data/
 
+# Bundle de certificados gerado localmente
+certs/
+
 # Sistema / editor
 .DS_Store
 Thumbs.db

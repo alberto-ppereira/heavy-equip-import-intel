@@ -1,0 +1,205 @@
+{
+  "name": "HEI - Monitor de publicação do MDIC",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 6
+            }
+          ]
+        }
+      },
+      "name": "Toda segunda 06h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "3d17411e-5d30-4f37-ae4e-5c869d70229e"
+    },
+    {
+      "parameters": {},
+      "name": "Executar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "488a8a2c-c8df-4c4d-9de6-ba5d21b89b37"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst ano = new Date().getFullYear();\nreturn [{ json: { arquivo: `IMP_${ano}.csv`,\n  url: `https://balanca.mdic.gov.br/balanca/bd/comexstat-bd/ncm/IMP_${ano}.csv` } }];"
+      },
+      "name": "Arquivo do ano corrente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "id": "a03a491e-0b2d-43dc-9425-7e4795f1a228"
+    },
+    {
+      "parameters": {
+        "method": "HEAD",
+        "url": "={{ $json.url }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "name": "MDIC - HEAD (sem baixar)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "id": "22564327-f0de-4dc3-a703-9b914fee21f5",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/heavy-equip-import-intel/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: 'SELECT FORMAT_TIMESTAMP(\"%Y-%m-%dT%H:%M:%SZ\", MAX(loaded_at)) FROM `heavy-equip-import-intel.raw.comex_import_raw`', useLegacySql: false, location: 'US', timeoutMs: 200000 }) }}",
+        "options": {
+          "timeout": 240000
+        }
+      },
+      "name": "BigQuery - última carga",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        100
+      ],
+      "id": "dde49575-aa21-4711-9698-a46885f17d78"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\nconst head = $('MDIC - HEAD (sem baixar)').first().json;\nconst arquivo = $('Arquivo do ano corrente').first().json.arquivo;\nconst modificado = head.headers?.['last-modified'];\nconst ultimaCarga = $input.first().json.rows?.[0]?.f?.[0]?.v;\nconst novo = modificado && ultimaCarga && new Date(modificado) > new Date(ultimaCarga);\nconst msg = `${arquivo} modificado em ${modificado}; última carga ${ultimaCarga}; ` +\n  (novo ? 'NOVO ARQUIVO: rodar comex_csv.py e run_sql.py' : 'sem novidade');\nconst row = { run_id: Math.random().toString(16).slice(2, 14), source: 'n8n_mdic_monitor',\n  period: arquivo, rows_loaded: 0, status: novo ? 'new_data' : 'success', message: msg,\n  logged_at: new Date().toISOString() };\nreturn [{ json: { body: multipart('ops.pipeline_log', [row], LOG_SCHEMA, 'WRITE_APPEND'), novo, msg } }];"
+      },
+      "name": "Compara e monta log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        100
+      ],
+      "id": "e4a88dc2-1c2c-4915-a060-da664756ceb2"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - grava log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        100
+      ],
+      "id": "dd41ee80-24f6-4cde-b0cd-71b29b223057"
+    }
+  ],
+  "connections": {
+    "Arquivo do ano corrente": {
+      "main": [
+        [
+          {
+            "node": "MDIC - HEAD (sem baixar)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MDIC - HEAD (sem baixar)": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - última carga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - última carga": {
+      "main": [
+        [
+          {
+            "node": "Compara e monta log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compara e monta log": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - grava log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Toda segunda 06h": {
+      "main": [
+        [
+          {
+            "node": "Arquivo do ano corrente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Arquivo do ano corrente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "active": false
+}

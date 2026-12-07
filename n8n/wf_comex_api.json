@@ -1,0 +1,421 @@
+{
+  "name": "HEI - Comex Stat API",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 6,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "name": "Toda segunda 06h30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "b3add5f0-1207-40e4-8f29-a5479a044e0d"
+    },
+    {
+      "parameters": {},
+      "name": "Executar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "621bd6f2-e252-4557-881a-c1de0896c0ec"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// A API do Comex Stat não aceita períodos que atravessam anos: um POST por ano.\nconst anoAtual = new Date().getFullYear();\nconst runId = Math.random().toString(16).slice(2, 14);\nconst itens = [];\nfor (let ano = 2015; ano <= anoAtual; ano++) {\n  itens.push({ json: { ano, runId, body: {\n    flow: 'import', monthDetail: true,\n    period: { from: `${ano}-01`, to: `${ano}-12` },\n    filters: [{ filter: 'heading', values: ['8427', '8429'] }],\n    details: ['ncm', 'country', 'state', 'via', 'urf'],\n    metrics: ['metricFOB', 'metricKG', 'metricStatistic', 'metricFreight', 'metricInsurance', 'metricCIF']\n  } } });\n}\nreturn itens;"
+      },
+      "name": "Anos e corpo da consulta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "id": "1b322b7d-38bd-4e35-884e-a023b674f157"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api-comexstat.mdic.gov.br/general",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "language",
+              "value": "pt"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (portfolio data pipeline)"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 120000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 3000
+            }
+          }
+        }
+      },
+      "name": "Comex Stat API - POST /general",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "id": "a70601ab-c992-4cff-8933-8a1c8519de5e",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 10000
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\n// Resposta: { data: { list: [ { coNcm, year, monthNumber, ncm, country, state, via, urf, metric... } ] } }\nconst agora = new Date().toISOString();\nconst num = v => (v === null || v === undefined || v === '') ? null : String(v);\nconst rows = [];\nfor (const item of $input.all()) {\n  const lista = item.json.data?.list ?? (Array.isArray(item.json.data) ? item.json.data : []);\n  for (const r of lista) {\n    rows.push({\n      ano: Number(r.year), mes: Number(r.monthNumber),\n      co_ncm: String(r.coNcm).padStart(8, '0'), ncm_desc: r.ncm,\n      pais: r.country, uf_nome: r.state, via: r.via,\n      urf_cod: String(r.urf ?? '').split(' - ')[0], urf: r.urf,\n      vl_fob: num(r.metricFOB), vl_frete: num(r.metricFreight), vl_seguro: num(r.metricInsurance),\n      vl_cif: num(r.metricCIF), kg_liquido: num(r.metricKG), qt_estat: num(r.metricStatistic),\n      loaded_at: agora });\n  }\n}\nif (rows.length === 0) throw new Error('API do Comex Stat não retornou linhas');\nconst schema = [\n  {name:'ano',type:'INT64',mode:'REQUIRED'},{name:'mes',type:'INT64',mode:'REQUIRED'},\n  {name:'co_ncm',type:'STRING',mode:'REQUIRED'},{name:'ncm_desc',type:'STRING'},\n  {name:'pais',type:'STRING'},{name:'uf_nome',type:'STRING'},{name:'via',type:'STRING'},\n  {name:'urf_cod',type:'STRING'},{name:'urf',type:'STRING'},\n  {name:'vl_fob',type:'NUMERIC'},{name:'vl_frete',type:'NUMERIC'},{name:'vl_seguro',type:'NUMERIC'},\n  {name:'vl_cif',type:'NUMERIC'},{name:'kg_liquido',type:'NUMERIC'},{name:'qt_estat',type:'NUMERIC'},\n  {name:'loaded_at',type:'TIMESTAMP',mode:'REQUIRED'}];\nlet body = multipart('raw.comex_import_api', rows, schema, 'WRITE_TRUNCATE');\n// Partição por ano (faixa de inteiros) e cluster por NCM e país, como na carga via CSV\nbody = body.replace('\"sourceFormat\"',\n  '\"rangePartitioning\":{\"field\":\"ano\",\"range\":{\"start\":\"2015\",\"end\":\"2032\",\"interval\":\"1\"}},' +\n  '\"clustering\":{\"fields\":[\"co_ncm\",\"pais\"]},\"sourceFormat\"');\nconst runId = $('Anos e corpo da consulta').first().json.runId;\nreturn [{ json: { body, rows: rows.length, runId } }];"
+      },
+      "name": "Normaliza e monta carga",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "id": "f1b714f5-75b8-4ac2-910c-74f0c3753fa5"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - load job Comex API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "id": "6d4e8c8c-1b07-447d-a676-8e3082ed67c6"
+    },
+    {
+      "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "name": "Aguarda 20s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        100
+      ],
+      "id": "540ddc63-3e51-4e41-acce-94d6c4f3b7bb",
+      "webhookId": "5df0a5d2-a6b7-45fd-81f4-b73d54e1c005"
+    },
+    {
+      "parameters": {
+        "url": "=https://bigquery.googleapis.com/bigquery/v2/projects/heavy-equip-import-intel/jobs/{{ $('BigQuery - load job Comex API').first().json.jobReference.jobId }}?location=US",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {}
+      },
+      "name": "BigQuery - status da carga",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "id": "20d48001-0099-44dd-b3cf-71c01f7074b4"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst job = $input.first().json;\nif (job.status?.errorResult) throw new Error('Load job falhou: ' + job.status.errorResult.message);\nif (job.status?.state !== 'DONE') throw new Error('Load job ainda não terminou: ' + job.status?.state);\nreturn [{ json: { linhas: Number(job.statistics?.load?.outputRows || 0) } }];"
+      },
+      "name": "Valida carga",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "id": "d16052bf-1370-4990-aac8-06d18a4fae6f"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/heavy-equip-import-intel/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: 'CALL `heavy-equip-import-intel.ops.sp_refresh`()', useLegacySql: false, location: 'US', timeoutMs: 200000 }) }}",
+        "options": {
+          "timeout": 240000
+        }
+      },
+      "name": "BigQuery - CALL sp_refresh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        100
+      ],
+      "id": "b0a05919-3051-4a43-b8d7-a0f0fb7b2446"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\nconst c = $('Normaliza e monta carga').first().json;\nconst row = { run_id: c.runId, source: 'n8n_comex_api', period: `2015-${new Date().getFullYear()}`,\n  rows_loaded: c.rows, status: 'success',\n  message: 'Comex Stat API carregada em raw.comex_import_api; qualidade recalculada (CALL ops.sp_refresh)',\n  logged_at: new Date().toISOString() };\nreturn [{ json: { body: multipart('ops.pipeline_log', [row], LOG_SCHEMA, 'WRITE_APPEND') } }];"
+      },
+      "name": "Monta log de sucesso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        100
+      ],
+      "id": "0f71ad7d-9192-4a41-a551-28b8cba2032d"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - grava log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        100
+      ],
+      "id": "a08a6c63-069e-4410-a3b8-4a9d1de75df3"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/heavy-equip-import-intel/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: 'SELECT COUNT(*) FROM `heavy-equip-import-intel.raw.comex_import_api`', useLegacySql: false, location: 'US' }) }}",
+        "options": {}
+      },
+      "name": "BigQuery - linhas atuais",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        770,
+        300
+      ],
+      "id": "26bbb59a-c1dc-4acd-905f-76a2ea4c693e"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Proteção contra carga incompleta: se algo estiver errado, gera erro ANTES do\n// load job. Como o load job nem é chamado, a tabela anterior fica intacta\n// (e o fluxo de erros registra o motivo em ops.pipeline_log).\nconst anos = $('Anos e corpo da consulta').all().map(i => i.json.ano);\nconst respostas = $('Comex Stat API - POST /general').all();\nconst hoje = new Date();\nconst porAno = respostas.map((r, i) => ({ ano: anos[i], n: (r.json.data?.list ?? []).length }));\n// Tolerância: no início do ano o MDIC ainda não publicou dados do ano corrente\nconst vazios = porAno\n  .filter(x => x.n === 0 && !(x.ano === hoje.getFullYear() && hoje.getMonth() < 2))\n  .map(x => x.ano);\nif (respostas.length !== anos.length) {\n  throw new Error(`API respondeu ${respostas.length} de ${anos.length} anos: carga cancelada, dados anteriores preservados`);\n}\nif (vazios.length > 0) {\n  throw new Error(`API sem dados para ${vazios.join(', ')}: carga cancelada, dados anteriores preservados`);\n}\nconst atual = Number($input.first().json.rows?.[0]?.f?.[0]?.v ?? 0);\nconst nova = $('Normaliza e monta carga').first().json.rows;\nif (atual > 0 && nova < atual * 0.9) {\n  throw new Error(`Carga suspeita: ${nova} linhas novas contra ${atual} atuais (queda > 10%): carga cancelada`);\n}\n// Tudo certo: repassa o corpo montado para o load job\nreturn [$('Normaliza e monta carga').first()];"
+      },
+      "name": "Proteção contra carga parcial",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        990,
+        300
+      ],
+      "id": "e5aea374-1dbe-459c-85ae-9674afb1d54f"
+    }
+  ],
+  "connections": {
+    "Anos e corpo da consulta": {
+      "main": [
+        [
+          {
+            "node": "Comex Stat API - POST /general",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comex Stat API - POST /general": {
+      "main": [
+        [
+          {
+            "node": "Normaliza e monta carga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normaliza e monta carga": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - linhas atuais",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - load job Comex API": {
+      "main": [
+        [
+          {
+            "node": "Aguarda 20s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aguarda 20s": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - status da carga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - status da carga": {
+      "main": [
+        [
+          {
+            "node": "Valida carga",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valida carga": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - CALL sp_refresh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - CALL sp_refresh": {
+      "main": [
+        [
+          {
+            "node": "Monta log de sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monta log de sucesso": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - grava log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Toda segunda 06h30": {
+      "main": [
+        [
+          {
+            "node": "Anos e corpo da consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Anos e corpo da consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "BigQuery - linhas atuais": {
+      "main": [
+        [
+          {
+            "node": "Proteção contra carga parcial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proteção contra carga parcial": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - load job Comex API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "active": false
+}
