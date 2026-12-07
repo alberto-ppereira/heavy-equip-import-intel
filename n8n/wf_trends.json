@@ -1,0 +1,142 @@
+{
+  "name": "HEI - Google Trends mensal",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "triggerAtDayOfMonth": 5,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "name": "Todo dia 5, 08h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "27c17b21-9cd1-4071-bbea-a1f5f75d0604"
+    },
+    {
+      "parameters": {},
+      "name": "Executar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "id": "62852cc5-cba5-4a88-b2a5-55f00fd21897"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://trends:8000/atualizar",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "name": "Serviço Trends - POST /atualizar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "id": "b3f0bc5f-4a4a-49fd-8c38-c12fc60d5297",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Monta o corpo multipart de um load job do BigQuery (compatível com o sandbox:\n// sem streaming e sem DML).\nfunction multipart(table, rows, schema, writeDisposition) {\n  const b = 'n8nboundary';\n  const meta = { configuration: { load: {\n    destinationTable: { projectId: 'heavy-equip-import-intel', datasetId: table.split('.')[0], tableId: table.split('.')[1] },\n    sourceFormat: 'NEWLINE_DELIMITED_JSON', writeDisposition, createDisposition: 'CREATE_IF_NEEDED',\n    schema: { fields: schema } } } };\n  const ndjson = rows.map(r => JSON.stringify(r)).join('\\n');\n  return `--${b}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n${JSON.stringify(meta)}\\r\\n` +\n         `--${b}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n${ndjson}\\r\\n--${b}--`;\n}\nconst LOG_SCHEMA = [\n  {name:'run_id',type:'STRING',mode:'REQUIRED'},{name:'source',type:'STRING',mode:'REQUIRED'},\n  {name:'period',type:'STRING'},{name:'rows_loaded',type:'INT64'},\n  {name:'status',type:'STRING',mode:'REQUIRED'},{name:'message',type:'STRING'},\n  {name:'logged_at',type:'TIMESTAMP',mode:'REQUIRED'}];\n\nconst r = $input.first().json;\nif (r.status !== 'success') throw new Error('Serviço Trends: ' + JSON.stringify(r));\nconst row = { run_id: Math.random().toString(16).slice(2, 14), source: 'n8n_trends', period: 'mensal',\n  rows_loaded: (r.linhas_tempo || 0) + (r.linhas_uf || 0), status: 'success',\n  message: `Google Trends atualizado: ${r.linhas_tempo} linhas por mês, ${r.linhas_uf} por estado (pytrends-modern)`,\n  logged_at: new Date().toISOString() };\nreturn [{ json: { body: multipart('ops.pipeline_log', [row], LOG_SCHEMA, 'WRITE_APPEND') } }];"
+      },
+      "name": "Valida e monta log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "id": "2ec8a2d9-6cd6-4ce6-9de4-c528c4624b1d"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/upload/bigquery/v2/projects/heavy-equip-import-intel/jobs?uploadType=multipart",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "multipart/related; boundary=n8nboundary",
+        "body": "={{ $json.body }}",
+        "options": {}
+      },
+      "name": "BigQuery - grava log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        100
+      ],
+      "id": "b73bf28a-09e1-41ea-bc7b-6b7e1d75381d"
+    }
+  ],
+  "connections": {
+    "Todo dia 5, 08h": {
+      "main": [
+        [
+          {
+            "node": "Serviço Trends - POST /atualizar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Serviço Trends - POST /atualizar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Serviço Trends - POST /atualizar": {
+      "main": [
+        [
+          {
+            "node": "Valida e monta log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valida e monta log": {
+      "main": [
+        [
+          {
+            "node": "BigQuery - grava log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "active": false
+}

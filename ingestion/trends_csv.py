@@ -68,7 +68,7 @@ def parse_date(s: str) -> str:
     raise ValueError(f"data não reconhecida: {s}")
 
 
-def main() -> None:
+def main() -> tuple[int, int]:
     run_id = new_run_id()
     loaded_at = datetime.now(timezone.utc).isoformat()
     t_rows, g_rows = [], []
@@ -113,6 +113,7 @@ def main() -> None:
         n2 = load_rows("raw.trends_uf", g_rows, g_schema)
         log_run(run_id, "trends_csv", "manual", n1 + n2, "success")
         print(f"[trends] raw.trends_time: {n1} linhas | raw.trends_uf: {n2} linhas")
+        return n1, n2
     except Exception as exc:
         log_run(run_id, "trends_csv", "manual", 0, "error", repr(exc))
         raise

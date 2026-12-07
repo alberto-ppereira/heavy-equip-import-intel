@@ -50,7 +50,8 @@ BCB SGS API ─────── n8n (seg 07h) ──────────�
                                     └─> ops.quality_checks (conciliação API x CSV x totais oficiais)
 n8n também: CALL ops.sp_refresh(), monitor de publicação do MDIC (HEAD, seg 06h),
             registro de execuções e erros em ops.pipeline_log
-Google Trends ── Python (pytrends-modern ou CSV manual, mensal) ──> raw.trends_time, raw.trends_uf ─> views de Marketing
+Google Trends ── n8n (dia 5, 08h) ─> serviço Python em contêiner (pytrends-modern) ──> raw.trends_time, raw.trends_uf ─> views de Marketing
+              └─ contingência: exportação manual do CSV + trends_csv.py
 ```
 
 **Decisões de arquitetura**
@@ -59,6 +60,7 @@ Google Trends ── Python (pytrends-modern ou CSV manual, mensal) ──> raw.
 - **Python para os arquivos grandes, n8n para orquestração.** Os CSVs anuais do MDIC têm cerca de 2 milhões de linhas cada; o Python lê em streaming, mantém só as NCMs do projeto e soma os totais do arquivo para a conciliação. O n8n integra a API do BCB, dispara as transformações no BigQuery, monitora a publicação de novos dados e registra cada execução.
 - **BigQuery sandbox.** Sem DML e sem streaming, e com expiração de tabelas em 60 dias. Por isso: carga por *load jobs* que substituem a tabela (idempotente), camadas recriadas com `CREATE OR REPLACE`, log gravado por load job em modo append, e execução semanal, que mantém tudo dentro do prazo.
 - **Particionamento e clusterização.** Partição por faixa de inteiros (`ano`) e cluster por NCM e país. A partição por inteiro evita a expiração de partições por data do sandbox.
+- **Serviço em contêiner para o Google Trends.** O n8n não roda bibliotecas Python externas; por isso a coleta virou um serviço pequeno (`services/trends`) no mesmo docker compose do n8n, acessível só pela rede interna (`http://trends:8000`). O n8n chama `POST /atualizar`, valida a resposta e grava o log; se o Google bloquear, o serviço responde 503, os dados anteriores ficam intactos e o erro vai para `ops.pipeline_log`.
 - **Custo.** Uma atualização completa processa cerca de 16 MB (staging 6,8 MB, marts 5,2 MB, qualidade 4,1 MB; as views de Marketing são lidas sob demanda).
 - **Google Trends sem API aberta.** A API oficial está em alpha com acesso restrito; a coleta usa o pytrends-modern em modo HTTP (sem login), grava CSVs no mesmo formato da exportação manual e um único script (`trends_csv.py`) faz a carga, venha o arquivo de onde vier.
 - **Certificado do MDIC.** O servidor `balanca.mdic.gov.br` não envia o certificado intermediário. Em vez de desligar a verificação TLS, `scripts/build_ca_bundle.sh` baixa o intermediário oficial (AC SERPRO, emitido pela GlobalSign) pelo endereço indicado no próprio certificado.
@@ -84,6 +86,7 @@ Google Trends ── Python (pytrends-modern ou CSV manual, mensal) ──> raw.
 ingestion/   Python: câmbio (sgs.py), importações via CSV (comex_csv.py), teste da API (comex_probe.py), Google Trends (trends_pytrends.py, trends_csv.py), SQL (run_sql.py), resumos (summary.py, summary_mkt.py)
 data/trends/ CSVs do Google Trends (versionados)
 n8n/         workflows exportados (JSON, sem credenciais)
+services/    serviço de coleta do Google Trends (Dockerfile, app.py)
 sql/         DDL, staging, marts e qualidade
 scripts/     utilitários (cadeia de certificados do MDIC)
 docs/        dicionário de dados
@@ -97,8 +100,8 @@ dashboard/   link e capturas do painel
 4. Python: `python -m venv .venv`, ative o ambiente e rode `pip install -r requirements.txt`.
 5. Rode `bash scripts/build_ca_bundle.sh`.
 6. Rode `bash run_pipeline.sh`, que executa o câmbio, as importações e o SQL, e cria a procedure `ops.sp_refresh`.
-7. n8n: importe os JSON de `n8n/` (`wf_erros`, `wf_comex_api`, `wf_cambio_refresh`, `wf_monitor_mdic`), associe a credencial "Google Service Account API" (escopo `https://www.googleapis.com/auth/bigquery`) e defina "HEI - Registro de erros" como Error Workflow.
-8. Google Trends: `python ingestion/trends_pytrends.py` (requer `pip install pytrends-modern`) e depois `python ingestion/trends_csv.py`; se a coleta for bloqueada, exporte os CSVs em trends.google.com.br para `data/trends/`.
+7. n8n: importe os JSON de `n8n/` (`wf_erros`, `wf_comex_api`, `wf_cambio_refresh`, `wf_monitor_mdic`, `wf_trends`), associe a credencial "Google Service Account API" (escopo `https://www.googleapis.com/auth/bigquery`) e defina "HEI - Registro de erros" como Error Workflow.
+8. Google Trends: adicione o serviço `trends` ao docker compose do n8n (`build: services/trends`, montando a pasta do projeto e a da chave no mesmo caminho, só leitura) e rode `docker compose up -d --build`; o fluxo `wf_trends` dispara a coleta todo dia 5. Para rodar à mão: `python ingestion/trends_pytrends.py` e depois `python ingestion/trends_csv.py`. Se a coleta for bloqueada, exporte os CSVs em trends.google.com.br para `data/trends/` e rode só o `trends_csv.py`.
 
 ## Limitações
 - Os dados do Comex Stat são agregados: não identificam empresas nem concorrentes.
@@ -113,7 +116,7 @@ dashboard/   link e capturas do painel
 - Previsão mensal de volume e preço com sazonalidade, validada por MAPE contra um baseline sazonal ingênuo.
 - Análise do câmbio com variações em vez de níveis.
 - Movimentação de contêineres nos portos de SC (ANTAQ).
-- Migrar a coleta do Google Trends para a API oficial quando o acesso for liberado, com carga incremental pelo n8n.
+- Migrar a coleta do Google Trends para a API oficial quando o acesso for liberado.
 - Cruzar com dados internos de leads, vendas e investimento em mídia para medir o retorno por mês e por estado.
 - Hospedar o n8n numa VM para que os agendamentos não dependam de um computador ligado.
 
