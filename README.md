@@ -4,6 +4,8 @@
 >
 > English version: [README.en.md](README.en.md)
 
+**Painel no Looker Studio:** [https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0](https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0) (páginas Mercado, Origens e Marketing)
+
 Pipeline automatizado que consolida as importações brasileiras de **empilhadeiras e paleteiras (SH 8427)** e **máquinas de terraplenagem (SH 8429)** no BigQuery, cruza com o câmbio do Banco Central e alimenta um painel no Looker Studio.
 
 ## Pergunta de negócio
@@ -92,7 +94,7 @@ services/    serviço de coleta do Google Trends (Dockerfile, app.py)
 sql/         DDL, staging, marts e qualidade
 scripts/     utilitários (cadeia de certificados do MDIC)
 docs/        dicionário de dados
-dashboard/   link e capturas do painel
+dashboard/   mockups e capturas do painel
 ```
 
 ## Como reproduzir

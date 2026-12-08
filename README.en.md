@@ -4,6 +4,8 @@
 >
 > Versão em português: [README.md](README.md)
 
+**Looker Studio dashboard:** [https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0](https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0) (Market, Origins and Marketing pages, in Portuguese)
+
 Automated pipeline that consolidates Brazilian imports of **forklifts and pallet trucks (HS 8427)** and **earthmoving machinery (HS 8429)** in BigQuery, joins them with the Central Bank exchange rate, and feeds a Looker Studio dashboard.
 
 ## Business question
@@ -92,7 +94,7 @@ services/    Google Trends collection service (Dockerfile, app.py)
 sql/         DDL, staging, marts and quality
 scripts/     utilities (MDIC certificate chain)
 docs/        data dictionary
-dashboard/   dashboard link and screenshots
+dashboard/   dashboard mockups and screenshots
 ```
 
 ## How to reproduce
