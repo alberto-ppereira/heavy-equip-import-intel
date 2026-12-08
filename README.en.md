@@ -4,7 +4,9 @@
 >
 > Versão em português: [README.md](README.md)
 
-**Looker Studio dashboard:** [https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0](https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0) (Market, Origins and Marketing pages, in Portuguese)
+**Looker Studio dashboard:** [https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0](https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0) (Marketing and Market pages, in Portuguese)
+
+![Marketing page: when and where to invest in media](dashboard/monitor-importacoes-marketing_busca-interesse.png)
 
 Automated pipeline that consolidates Brazilian imports of **forklifts and pallet trucks (HS 8427)** and **earthmoving machinery (HS 8429)** in BigQuery, joins them with the Central Bank exchange rate, and feeds a Looker Studio dashboard.
 
@@ -17,6 +19,8 @@ For an importer of machinery and equipment: how do volume, average price and lan
 3. **Growing supplier concentration.** The HHI by origin for forklifts rose from 1,719 (2015) to 5,490 (2025) and 6,815 (Jan-Oct 2026): increasing dependence on a single country of origin.
 4. **2021-2022 logistics shock.** Forklift freight per kg went from US$ 0.12 (2019) to US$ 0.49 (2022), about 4x, and the CIF/FOB ratio reached 1.11; in 2023 it returned to US$ 0.20/kg and 1.05.
 5. **Santa Catarina at the center.** SC was the leading state for forklift imports in 2025 (44% of FOB). Itajaí was the third largest port of entry for both groups (US$ 301M), and Itajaí and São Francisco do Sul together reached US$ 413M.
+
+![Market page](dashboard/monitor-importacoes-base_mercado.png)
 
 **Exchange rate:** the correlation between the monthly average exchange rate and monthly FOB is 0.69, but it should not be read as causal. Both series trend upward over the period; a proper analysis would use changes (e.g. year over year), which is left for the next version.
 

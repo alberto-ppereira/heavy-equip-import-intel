@@ -26,6 +26,15 @@ Rascunho. Será sincronizado com a tabela `marts.dim_metric` e completado confor
 | share_importacao_china | FOB importado da China pelo estado ÷ FOB importado da China pelos estados, 2023 a 2025 | % | Por grupo de produto |
 | proxy de custo de entrada (R$) | CIF × câmbio médio do mês | R$ | Não inclui tributos, taxas nem custos portuários: não é o custo total de importação |
 
+## Campos calculados no Looker Studio (página de Marketing)
+
+| Campo | Fórmula | Unidade | Observação |
+|---|---|---|---|
+| share_china | `IFNULL(share_importacao_china, 0)` | % | Mostra 0% quando o estado não importa da China |
+| score_midia | Busca ≥ 50 e importação < 5%: `75 + interesse × 0,24`; busca ≥ 50: `50 + interesse × 0,24`; importação < 5%: `25 + interesse × 0,24`; demais: `interesse × 0,24` (arredondado) | 0 a 100 | Patamares: 75–100 oportunidade de mídia, 50–74 mercado disputado, 25–49 baixa prioridade, 0–24 polo de distribuição. Dentro do patamar, quem busca mais fica à frente. Filtrar um único termo de busca |
+
+Os cortes (interesse 50 e 5% das importações da China) são critério da análise e podem ser ajustados.
+
 ## Dimensões
 
 | Campo | Definição | Observação |
@@ -45,7 +54,7 @@ A lista completa de tabelas, campos, métricas, checagens e linhagem está em `d
 | raw.comex_import_api | Importações mensais SH 8427/8429 (rota principal) | n8n, load job com substituição |
 | raw.comex_import_raw | Importações mensais SH 8427/8429 (contingência) | Python, load job com substituição |
 | raw.fx_usd_sgs1 | Câmbio diário | n8n ou Python, substituição |
-| raw.trends_time, raw.trends_uf | Google Trends por mês e por estado | Python (`trends_csv.py`), substituição |
+| raw.trends_time, raw.trends_uf | Google Trends por mês e por estado | n8n (dia 5) chama o serviço `trends` em contêiner; `trends_csv.py` substitui as tabelas |
 | staging.comex_import | Importações tipadas, com a rota ativa | `CALL ops.sp_refresh()` |
 | marts.fct_import_monthly e vw_* | Fato mensal e views do painel | `CALL ops.sp_refresh()` |
 | marts.vw_calendario_marketing, vw_busca_uf | Calendário e mapa da frente de Marketing | Views (`25_marketing.sql`) |

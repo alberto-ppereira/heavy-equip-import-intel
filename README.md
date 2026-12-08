@@ -4,7 +4,9 @@
 >
 > English version: [README.en.md](README.en.md)
 
-**Painel no Looker Studio:** [https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0](https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0) (páginas Mercado, Origens e Marketing)
+**Painel no Looker Studio:** [https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0](https://datastudio.google.com/reporting/20c0a60f-a424-4ab8-8540-63810f7103c0) (páginas Marketing e Mercado)
+
+![Página de Marketing: quando e onde investir em mídia](dashboard/monitor-importacoes-marketing_busca-interesse.png)
 
 Pipeline automatizado que consolida as importações brasileiras de **empilhadeiras e paleteiras (SH 8427)** e **máquinas de terraplenagem (SH 8429)** no BigQuery, cruza com o câmbio do Banco Central e alimenta um painel no Looker Studio.
 
@@ -17,6 +19,8 @@ Para uma importadora de máquinas e equipamentos: como evoluem o volume, o preç
 3. **Concentração crescente de fornecedores.** O índice HHI por origem de empilhadeiras subiu de 1.719 (2015) para 5.490 (2025) e 6.815 (jan-out/2026): dependência cada vez maior de um único país de origem.
 4. **Choque logístico de 2021-2022.** O frete por kg de empilhadeiras saiu de US$ 0,12 (2019) para US$ 0,49 (2022), cerca de 4 vezes, e a razão CIF/FOB chegou a 1,11; em 2023 voltou a US$ 0,20/kg e 1,05.
 5. **Santa Catarina no centro.** SC foi a principal UF das importações de empilhadeiras em 2025 (44% do FOB). Itajaí foi a terceira maior porta de entrada dos dois grupos (US$ 301 mi), e Itajaí e São Francisco do Sul somaram US$ 413 mi.
+
+![Página Mercado](dashboard/monitor-importacoes-base_mercado.png)
 
 **Câmbio:** a correlação entre câmbio médio mensal e FOB mensal é 0,69, mas não deve ser lida como causal. As duas séries têm tendência de alta no período; uma análise correta usaria variações (por exemplo, ano contra ano), o que fica para a próxima versão.
 
