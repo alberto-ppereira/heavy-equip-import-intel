@@ -1,6 +1,6 @@
 # Dicionário de dados
 
-Rascunho. Será sincronizado com a tabela `marts.dim_metric` e completado conforme as métricas forem implementadas.
+Resumo das métricas, dimensões e tabelas do projeto. A versão completa (tabelas, campos, métricas, checagens e linhagem) está em `dicionario_dados.xlsx`, e a versão consultável dentro do BigQuery, em `marts.dim_metric`.
 
 ## Métricas
 
@@ -41,7 +41,7 @@ Os cortes (interesse 50 e 5% das importações da China) são critério da anál
 |---|---|---|
 | NCM | Nomenclatura Comum do Mercosul, 8 dígitos | Grupos do MVP: SH 8427 e 8429 |
 | País | País de origem da mercadoria | |
-| UF | Unidade da Federação | Confirmar no MDIC se é destino ou domicílio do importador |
+| UF | Unidade da Federação | Pode representar o domicílio do importador, não necessariamente o destino físico da mercadoria |
 | Via | Modal de transporte (marítima, aérea etc.) | |
 | URF | Unidade da Receita Federal de despacho | |
 
